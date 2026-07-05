@@ -1,0 +1,6 @@
+参考网页链接 ：https://www.xiaohongshu.com/explore/67c83502000000002901e499?app_platform=android&ignoreEngage=true&app_version=8.77.0&share_from_user_hidden=true&xsec_source=app_share&type=video&xsec_token=CBEF0UAYw4JLJV8rPNLD23DH-pAJk6gf5VeW67uqSZ05o=&author_share=1&xhsshare=WeixinSession&shareRedId=N0gzQ0c-SUFLP0ZFO0o3SzdHO0xJSko6&apptime=1783046070&share_id=952a07b6a4df45c1b3a097964ce51171&share_channel=wechat&wechatWid=27237ed8efe8af0cb9a02a65557b54d1&wechatOrigin=menu
+
+（deepseek+p5js互动设计～时间的废墟）
+
+
+技术栈：https://p5js.org/examples/#input%20elements
