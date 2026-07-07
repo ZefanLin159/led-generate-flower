@@ -14,6 +14,14 @@ let themeSelect;
 let paused = false;
 let theme = "cyan";
 
+// 废墟堆积高度图（桶化采样，每 BUCKET_SIZE 像素一个桶）
+let moundMap = [];
+const BUCKET_SIZE = 4;
+const GRAVITY = 0.12;
+const SLOPE_SAMPLE_DIST = 12;
+const SLOPE_THRESHOLD = 0.18;
+const SLIDE_FRICTION = 0.96;
+
 const SEGMENTS = [
   // a, b, c, d, e, f, g
   [1, 1, 1, 1, 1, 1, 0], // 0
@@ -33,6 +41,7 @@ function setup() {
   canvas.parent("canvas-wrapper");
   angleMode(RADIANS);
 
+  initMoundMap();
   createControls();
   initBubbles();
 
@@ -42,6 +51,7 @@ function setup() {
 
 function windowResized() {
   resizeCanvas(windowWidth, windowHeight);
+  rescaleMoundMap();
 }
 
 function draw() {
@@ -277,7 +287,8 @@ class FallingSegment {
     this.y = y;
     this.w = w;
     this.h = h;
-    this.vx = random(-0.5, 0.5);
+    // 初始水平速度加入左偏，强化左侧堆积
+    this.vx = random(-0.8, 0.4);
     this.vy = random(1, 3);
     this.rot = random(TWO_PI);
     this.rotSpeed = random(-0.05, 0.05);
@@ -285,25 +296,40 @@ class FallingSegment {
     this.golden = color(245 + random(10), 195 + random(40), 50 + random(40));
   }
 
-  targetY() {
-    const dx = this.x - width / 2;
-    const h = getMoundHeight();
-    const w = width * 0.55 / 2;
-    const mound = h * (1 - (dx * dx) / (w * w));
-    return height - max(0, mound) + random(-6, 6);
-  }
-
   update() {
     if (this.settled) return;
-    this.x += this.vx;
-    this.y += this.vy;
-    this.vy += 0.12;
-    this.rot += this.rotSpeed;
 
-    const ty = this.targetY();
-    if (this.y >= ty) {
-      this.y = ty;
-      this.settled = true;
+    const surfaceY = ruinSurfaceY(this.x);
+
+    if (this.y < surfaceY - 0.5) {
+      // 空中下落：受重力加速度
+      this.x += this.vx;
+      this.y += this.vy;
+      this.vy += GRAVITY;
+      this.rot += this.rotSpeed;
+    } else {
+      // 接触表面，沿坡面滑动
+      this.y = surfaceY;
+      this.vy = 0;
+
+      const slope = localSlopeAt(this.x);
+      if (abs(slope) > SLOPE_THRESHOLD) {
+        // 重力沿坡面的分量产生加速度
+        this.vx += -slope * GRAVITY;
+        this.vx *= SLIDE_FRICTION;
+        this.x += this.vx;
+        this.rot += this.rotSpeed;
+
+        // 滑出画面则直接标记为定居，不再写入高度图
+        if (this.x < -this.w || this.x > width + this.w) {
+          this.settled = true;
+        }
+      } else {
+        // 坡度足够平缓，真正定居并更新高度图
+        this.settled = true;
+        this.vx = 0;
+        updateMoundMap(this);
+      }
     }
   }
 
@@ -325,21 +351,70 @@ function drawRuins() {
   }
 }
 
-function getMoundHeight() {
-  const settled = ruins.filter(r => r.settled).length;
-  const maxH = height * 0.68;
-  return min(maxH, settled * 0.55);
+/* ========== 废墟堆积高度图 ========== */
+function initMoundMap() {
+  moundMap = new Array(ceil(width / BUCKET_SIZE) + 1).fill(0);
+}
+
+function rescaleMoundMap() {
+  if (!moundMap || moundMap.length === 0) {
+    initMoundMap();
+    return;
+  }
+  const newLen = ceil(width / BUCKET_SIZE) + 1;
+  const oldLen = moundMap.length;
+  const scaled = new Array(newLen).fill(0);
+  for (let i = 0; i < newLen; i++) {
+    const src = (i / (newLen - 1)) * (oldLen - 1);
+    const i0 = floor(src);
+    const i1 = min(oldLen - 1, i0 + 1);
+    const t = src - i0;
+    scaled[i] = lerp(moundMap[i0] || 0, moundMap[i1] || 0, t);
+  }
+  moundMap = scaled;
 }
 
 function localMoundHeight(x) {
-  const dx = x - width / 2;
-  const h = getMoundHeight();
-  const w = (width * 0.55) / 2;
-  return max(0, h * (1 - (dx * dx) / (w * w)));
+  if (!moundMap || moundMap.length === 0) return 0;
+  const idx = x / BUCKET_SIZE;
+  const i0 = floor(idx);
+  const i1 = min(moundMap.length - 1, i0 + 1);
+  const t = idx - i0;
+  const h0 = moundMap[constrain(i0, 0, moundMap.length - 1)] || 0;
+  const h1 = moundMap[i1] || 0;
+  return lerp(h0, h1, t);
+}
+
+function localSlopeAt(x) {
+  const hL = localMoundHeight(x - SLOPE_SAMPLE_DIST);
+  const hR = localMoundHeight(x + SLOPE_SAMPLE_DIST);
+  return (hR - hL) / (2 * SLOPE_SAMPLE_DIST);
+}
+
+function updateMoundMap(seg) {
+  const topY = seg.y - seg.h / 2;
+  const surfaceH = max(0, height - topY);
+  const halfW = seg.w / 2;
+  const startX = constrain(seg.x - halfW, 0, width);
+  const endX = constrain(seg.x + halfW, 0, width);
+  const i0 = floor(startX / BUCKET_SIZE);
+  const i1 = ceil(endX / BUCKET_SIZE);
+  for (let i = max(0, i0); i <= min(moundMap.length - 1, i1); i++) {
+    moundMap[i] = max(moundMap[i], surfaceH);
+  }
+}
+
+function getMoundHeight() {
+  if (!moundMap || moundMap.length === 0) return 0;
+  let maxH = 0;
+  for (let h of moundMap) {
+    if (h > maxH) maxH = h;
+  }
+  return min(height * 0.68, maxH);
 }
 
 function ruinSurfaceY(x) {
-  return height - localMoundHeight(x) + random(-5, 5);
+  return height - localMoundHeight(x);
 }
 
 /* ========== 花朵系统 ========== */
@@ -525,6 +600,7 @@ function createControls() {
     ruins = [];
     flowers = [];
     initBubbles();
+    initMoundMap();
   });
 
   pauseBtn = createButton("暂停");
